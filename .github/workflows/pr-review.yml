@@ -7,12 +7,22 @@ on:
         description: "Primary LLM model for PR-Agent"
         required: false
         type: string
-        default: "gemini/gemini-3.1-pro-preview"
+        default: "gemini/gemini-flash-lite-latest"
       fallback_models:
         description: "JSON array of fallback models for PR-Agent"
         required: false
         type: string
-        default: '["gemini/gemini-3.8-flash", "gemini/gemini-flash-latest"]'
+        default: '["gemini/gemini-flash-latest"]'
+      reasoning_effort:
+        description: "Reasoning effort level for PR-Agent (low minimizes thinking token cost)"
+        required: false
+        type: string
+        default: "low"
+      auto_improve:
+        description: "Whether to run /improve automatically on every PR push (disable to keep cost near zero)"
+        required: false
+        type: string
+        default: "false"
       extra_instructions:
         description: "Optional repo-specific review instructions appended to the studio rubric"
         required: false
@@ -113,20 +123,20 @@ jobs:
           config.model: ${{ inputs.model }}
           config.custom_model_max_tokens: "1000000"
           config.ai_timeout: "300"
-          config.reasoning_effort: "high"
-          config.patch_extra_lines_before: "15"
-          config.patch_extra_lines_after: "10"
+          config.reasoning_effort: ${{ inputs.reasoning_effort }}
+          config.patch_extra_lines_before: "5"
+          config.patch_extra_lines_after: "5"
           config.fallback_models: ${{ inputs.fallback_models }}
           GOOGLE_GENAI_USE_VERTEXAI: "FALSE"
           github_action_config.pr_actions: "['opened', 'synchronize', 'reopened', 'ready_for_review']"
           github_action_config.auto_review: "true"
           github_action_config.auto_describe: "false"
-          github_action_config.auto_improve: "true"
+          github_action_config.auto_improve: ${{ inputs.auto_improve }}
           config.enable_auto_approval: "true"
           pr_reviewer.enable_auto_approval: "true"
-          pr_reviewer.require_focused_review: "false"
+          pr_reviewer.require_focused_review: "true"
           pr_code_suggestions.focus_only_on_problems: "true"
-          pr_code_suggestions.num_code_suggestions_per_chunk: "6"
+          pr_code_suggestions.num_code_suggestions_per_chunk: "3"
           pr_code_suggestions.extra_instructions: |
             Act as an adversarial senior staff engineer hunting for real bugs and edge cases.
             Prefix every suggestion with 🔴 **Critical**, 🟠 **Major**, 🟡 **Minor**, or 🔵 **Nitpick**.
@@ -142,7 +152,7 @@ jobs:
           pr_reviewer.require_score_review: "true"
           pr_reviewer.inline_code_comments: "true"
           pr_reviewer.inline_key_issues: "true"
-          pr_reviewer.num_max_findings: "10"
+          pr_reviewer.num_max_findings: "6"
           pr_reviewer.extra_instructions: |
             Act as an adversarial senior staff engineer performing a thorough, high-signal code review.
             1. Actively hunt for real bugs, data-loss risks, security vulnerabilities, race conditions, and subtle edge cases in the PR diff:
