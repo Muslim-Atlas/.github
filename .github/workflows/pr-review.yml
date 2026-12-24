@@ -7,17 +7,17 @@ on:
         description: "Primary LLM model for PR-Agent"
         required: false
         type: string
-        default: "gemini/gemini-flash-lite-latest"
+        default: "gemini/gemini-flash-latest"
       fallback_models:
         description: "JSON array of fallback models for PR-Agent"
         required: false
         type: string
-        default: '["gemini/gemini-flash-latest"]'
+        default: '["gemini/gemini-flash-lite-latest"]'
       reasoning_effort:
         description: "Reasoning effort level for PR-Agent (low minimizes thinking token cost)"
         required: false
         type: string
-        default: "low"
+        default: "medium"
       auto_improve:
         description: "Whether to run /improve automatically on every PR push (disable to keep cost near zero)"
         required: false
@@ -220,7 +220,7 @@ jobs:
 
           # 6. Evaluate review verdict with strict affirmative checks
           REQUEST_CHANGES=false
-          if echo "$LATEST_COMMENT" | grep -Eqi "Require changes|Risk level</strong>:\s*(High|Critical)|🔴\s*\*?\*?Critical|🟠\s*\*?\*?Major"; then
+          if echo "$LATEST_COMMENT" | grep -Eqi "Require changes|Risk level</strong>:\s*(Medium|Moderate|High|Critical)|🔴\s*\*?\*?Critical|🟠\s*\*?\*?Major|🟡\s*\*?\*?(Medium|Moderate|Minor Bug)"; then
             REQUEST_CHANGES=true
           elif echo "$LATEST_COMMENT" | grep -qi "No concerns found"; then
             REQUEST_CHANGES=false
