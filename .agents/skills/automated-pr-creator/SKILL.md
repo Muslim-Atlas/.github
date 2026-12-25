@@ -134,7 +134,8 @@ Once approved:
 
 ---
 
-### Step 7: Dual Approval Gate Reminder
-Remind the user of the studio policy:
-- **Gate 1 (Automated Review Stack):** `actionlint` + `zizmor` + PR-Agent (`gemini/gemini-2.5-pro`) analyzes the PR diff automatically via `YQ-Web-Studio/.github`.
-- **Gate 2 (Lead Review - Yusuf Qureshi):** Final review and squash-merge authorization (with optional on-demand `@coderabbitai review` for high-risk PRs).
+### Step 7: Hand Off to Autonomous Review Loop (`pr-autopilot`)
+1. Remind the user of the studio policy:
+   - **Gate 1 (Automated Review Stack):** `actionlint` + `zizmor` + PR-Agent (`gemini/gemini-flash-latest`) analyzes the PR diff automatically via `YQ-Web-Studio/.github`, followed by on-demand `@coderabbitai review` once CI and PR-Agent are green.
+   - **Gate 2 (Lead Review - Yusuf Qureshi):** Final review and squash-merge authorization.
+2. **REQUIRED NEXT SKILL:** Immediately invoke **`pr-autopilot`** (`C:\Development\yq-web-studio\.agents\scripts\pr-autopilot.ps1`) against the newly opened PR to watch CI (`wait-ci`), resolve any PR-Agent findings (`wait-pr-agent`), run the on-demand CodeRabbit gate (`trigger-coderabbit` + `wait-coderabbit`), request Lead review (`YusufQuresh1`), and transition the linked Jira ticket to `Code Review`.
