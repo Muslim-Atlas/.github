@@ -12,7 +12,7 @@ param(
 
     [int]$MaxWaitMinutes = 15,
 
-    [ValidateSet('status', 'wait-ci', 'wait-pr-agent', 'trigger-coderabbit', 'wait-coderabbit', 'check-merge')]
+    [ValidateSet('status', 'wait-ci', 'wait-pr-agent', 'trigger-coderabbit', 'wait-coderabbit', 'check-merge', 'notify-lead')]
     [string]$Action = 'status'
 )
 
@@ -726,5 +726,58 @@ switch ($Action) {
             }
         }
         $result | ConvertTo-Json -Depth 10
+    }
+
+    'notify-lead' {
+        $snapshot = Get-PrSnapshot
+        $authorLogin = if ($snapshot.author) { "$($snapshot.author.login)" } else { '' }
+        $isSelf = ($authorLogin.ToLowerInvariant() -eq $LeadUser.ToLowerInvariant())
+
+        if ($isSelf) {
+            [ordered]@{
+                status           = 'SKIPPED_SELF_AUTHOR'
+                author           = $authorLogin
+                leadUser         = $LeadUser
+                reviewerAssigned = $false
+                discordNotified  = $false
+                headSha          = $snapshot.headRefOid
+            } | ConvertTo-Json -Depth 10
+            return
+        }
+
+        $reviewerAssigned = $false
+        $null = & gh pr edit "$PrNumber" --repo $Repo --add-reviewer $LeadUser 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            $reviewerAssigned = $true
+        }
+
+        $discordNotified = $false
+        $discordStatus = 'WEBHOOK_NOT_CONFIGURED'
+        $webhookUrl = $env:DISCORD_CODE_REVIEW_WEBHOOK
+        if (-not [string]::IsNullOrWhiteSpace($webhookUrl)) {
+            $jiraMatch = [regex]::Match("$($snapshot.title)", '([A-Z]+-\d+)')
+            $jiraLabel = if ($jiraMatch.Success) { " | Jira: ``$($jiraMatch.Groups[1].Value)``" } else { '' }
+            $payloadObj = @{
+                content = "**PR Ready for Review** — [$($snapshot.title)]($($snapshot.url))`nRepo: ``$Repo`` | Author: ``$authorLogin``$jiraLabel | Reviewer: @$LeadUser"
+            }
+            try {
+                $null = Invoke-RestMethod -Uri $webhookUrl -Method Post -ContentType 'application/json' -Body ($payloadObj | ConvertTo-Json -Depth 4)
+                $discordNotified = $true
+                $discordStatus = 'SENT'
+            } catch {
+                $discordStatus = "FAILED: $($_.Exception.Message)"
+            }
+        }
+
+        [ordered]@{
+            status           = 'NOTIFIED_LEAD'
+            author           = $authorLogin
+            leadUser         = $LeadUser
+            reviewerAssigned = $reviewerAssigned
+            discordNotified  = $discordNotified
+            discordStatus    = $discordStatus
+            headSha          = $snapshot.headRefOid
+            url              = $snapshot.url
+        } | ConvertTo-Json -Depth 10
     }
 }

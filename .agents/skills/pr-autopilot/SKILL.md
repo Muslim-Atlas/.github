@@ -143,16 +143,15 @@ Parse the JSON `status` field:
 1. **Final Rebase / Conflict Check (`check-merge`):**
    Run `pr-autopilot.ps1 -Action check-merge` one last time before handing off to Lead review. If `MERGE_CONFLICT` or `NEEDS_REBASE`, run the **Merge Conflict & Rebase Gate** and restart from **Step 2**.
 
-2. **Assign Lead Reviewer (`YusufQuresh1`):**
-   ```bash
-   gh pr edit <pr-number> --repo <owner/repo> --add-reviewer YusufQuresh1
+2. **Assign Lead Reviewer (`YusufQuresh1`) & Notify `#code-review` on Discord (ONLY when PR author != `YusufQuresh1`):**
+   Run:
+   ```powershell
+   pwsh -NoProfile -File C:\Development\yq-web-studio\.agents\scripts\pr-autopilot.ps1 -Repo <owner/repo> -PrNumber <pr-number> -Action notify-lead
    ```
-   - GitHub rejects `--add-reviewer` when the PR author is `YusufQuresh1` (cannot request review from self). On that error, post a Lead-ready comment instead:
-     ```bash
-     gh pr comment <pr-number> --repo <owner/repo> --body "@YusufQuresh1 Automated gates (CI, PR-Agent, CodeRabbit) are complete and branch is cleanly mergeable on HEAD \`<headSha>\`. Ready for Lead review."
-     ```
+   - If the PR author **is** `YusufQuresh1`: returns `SKIPPED_SELF_AUTHOR` (skips requesting review and skips Discord `#code-review` ping).
+   - If the PR author is **another developer**: assigns `YusufQuresh1` as GitHub reviewer **and**, when `DISCORD_CODE_REVIEW_WEBHOOK` is set, posts the PR link, repo, author, and Jira key straight to `#code-review` on Discord (gracefully skips Discord with `WEBHOOK_NOT_CONFIGURED` if not set).
 
-3. **Transition Linked Jira Ticket to `Code Review`:**
+3. **Transition Linked Jira Ticket to `In Review` / `Code Review`:**
    - Extract the Jira issue key matching `[A-Z]+-\d+` from the branch name, PR title, or PR body.
    - Use Atlassian MCP (`getJiraIssue` + `transitionJiraIssue`) to locate the `Code Review` transition ID for that issue and transition it to `Code Review`.
 
@@ -168,6 +167,7 @@ Parse the JSON `status` field:
 | `-Action wait-pr-agent` | Poll PR-Agent check + `pr-agent-review-state:v1` bound to HEAD | `PR_AGENT_GREEN`, `PR_AGENT_CHANGES_REQUESTED`, `TIMEOUT` |
 | `-Action trigger-coderabbit` | Post `@coderabbitai review` only if HEAD has no completed review | `TRIGGERED`, `ALREADY_REVIEWED`, `ALREADY_IN_PROGRESS` |
 | `-Action wait-coderabbit` | Poll CodeRabbit reviews, inline comments, and rate-limit replies | `CODERABBIT_GREEN`, `CODERABBIT_CHANGES_REQUESTED`, `CODERABBIT_RATE_LIMITED`, `TIMEOUT` |
+| `-Action notify-lead` | Skip self-review when author == Lead; otherwise assign Lead reviewer + post to Discord `#code-review` via `$env:DISCORD_CODE_REVIEW_WEBHOOK` | `SKIPPED_SELF_AUTHOR`, `NOTIFIED_LEAD` |
 
 Default parameters: `-LeadUser "YusufQuresh1"`, `-PollSeconds 20`, `-MaxWaitMinutes 15`.
 
