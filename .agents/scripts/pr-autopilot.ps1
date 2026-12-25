@@ -12,7 +12,7 @@ param(
 
     [int]$MaxWaitMinutes = 15,
 
-    [ValidateSet('status', 'wait-ci', 'wait-pr-agent', 'trigger-coderabbit', 'wait-coderabbit')]
+    [ValidateSet('status', 'wait-ci', 'wait-pr-agent', 'trigger-coderabbit', 'wait-coderabbit', 'check-merge')]
     [string]$Action = 'status'
 )
 
@@ -36,9 +36,25 @@ function Get-PrSnapshot {
     $raw = Invoke-Gh -Arguments @(
         'pr', 'view', "$PrNumber",
         '--repo', $Repo,
-        '--json', 'headRefOid,statusCheckRollup,reviews,commits,author,title,url,reviewRequests'
+        '--json', 'headRefOid,mergeable,mergeStateStatus,statusCheckRollup,reviews,commits,author,title,url,reviewRequests'
     )
     return ($raw | ConvertFrom-Json)
+}
+
+function Get-MergeSummary {
+    param($Snapshot)
+
+    $mergeable = if ($Snapshot.mergeable) { "$($Snapshot.mergeable)".ToUpperInvariant() } else { 'UNKNOWN' }
+    $mergeStateStatus = if ($Snapshot.mergeStateStatus) { "$($Snapshot.mergeStateStatus)".ToUpperInvariant() } else { 'UNKNOWN' }
+    $needsRebase = ($mergeStateStatus -eq 'BEHIND')
+    $hasConflicts = ($mergeable -eq 'CONFLICTING' -or $mergeStateStatus -eq 'DIRTY')
+
+    return [ordered]@{
+        mergeable        = $mergeable
+        mergeStateStatus = $mergeStateStatus
+        needsRebase      = [bool]$needsRebase
+        hasConflicts     = [bool]$hasConflicts
+    }
 }
 
 function Get-PaginatedApiList {
@@ -522,22 +538,56 @@ switch ($Action) {
         $inlineComments = Get-PaginatedApiList -Endpoint "repos/$Repo/pulls/$PrNumber/comments"
 
         $ci = Get-CiSummary -Checks $checks
+        $merge = Get-MergeSummary -Snapshot $snapshot
         $prAgent = Get-PrAgentSummary -Snapshot $snapshot -Checks $checks -IssueComments $issueComments -InlineComments $inlineComments -HeadSha $headSha
         $codeRabbit = Get-CodeRabbitSummary -Snapshot $snapshot -Checks $checks -IssueComments $issueComments -InlineComments $inlineComments -HeadSha $headSha
 
         $out = [ordered]@{
-            repo       = $Repo
-            prNumber   = $PrNumber
-            title      = $snapshot.title
-            url        = $snapshot.url
-            author     = if ($snapshot.author) { $snapshot.author.login } else { $null }
-            leadUser   = $LeadUser
-            headRefOid = $headSha
-            ci         = $ci
-            prAgent    = $prAgent
-            codeRabbit = $codeRabbit
+            repo             = $Repo
+            prNumber         = $PrNumber
+            title            = $snapshot.title
+            url              = $snapshot.url
+            author           = if ($snapshot.author) { $snapshot.author.login } else { $null }
+            leadUser         = $LeadUser
+            headRefOid       = $headSha
+            mergeable        = $merge.mergeable
+            mergeStateStatus = $merge.mergeStateStatus
+            needsRebase      = $merge.needsRebase
+            hasConflicts     = $merge.hasConflicts
+            ci               = $ci
+            prAgent          = $prAgent
+            codeRabbit       = $codeRabbit
         }
         $out | ConvertTo-Json -Depth 10
+    }
+
+    'check-merge' {
+        $snapshot = Get-PrSnapshot
+        $merge = Get-MergeSummary -Snapshot $snapshot
+        if ($merge.mergeable -eq 'UNKNOWN') {
+            Start-Sleep -Seconds 3
+            $snapshot = Get-PrSnapshot
+            $merge = Get-MergeSummary -Snapshot $snapshot
+        }
+
+        $mergeStatus = if ($merge.hasConflicts) {
+            'MERGE_CONFLICT'
+        } elseif ($merge.needsRebase) {
+            'NEEDS_REBASE'
+        } elseif ($merge.mergeable -eq 'UNKNOWN') {
+            'MERGE_UNKNOWN'
+        } else {
+            'MERGE_READY'
+        }
+
+        [ordered]@{
+            status           = $mergeStatus
+            headSha          = $snapshot.headRefOid
+            mergeable        = $merge.mergeable
+            mergeStateStatus = $merge.mergeStateStatus
+            needsRebase      = $merge.needsRebase
+            hasConflicts     = $merge.hasConflicts
+        } | ConvertTo-Json -Depth 10
     }
 
     'wait-ci' {
@@ -545,6 +595,20 @@ switch ($Action) {
             param($pollCount)
             $snapshot = Get-PrSnapshot
             $headSha = $snapshot.headRefOid
+            $merge = Get-MergeSummary -Snapshot $snapshot
+
+            if ($merge.hasConflicts) {
+                return @{
+                    done    = $true
+                    payload = [ordered]@{
+                        status           = 'MERGE_CONFLICT'
+                        headSha          = $headSha
+                        mergeable        = $merge.mergeable
+                        mergeStateStatus = $merge.mergeStateStatus
+                    }
+                }
+            }
+
             $checks = Get-NormalizedChecks -Rollup $snapshot.statusCheckRollup
             $ci = Get-CiSummary -Checks $checks
 
@@ -553,9 +617,12 @@ switch ($Action) {
                 return @{
                     done    = $false
                     payload = [ordered]@{
-                        status       = 'CI_PENDING'
-                        headSha      = $headSha
-                        failedChecks = @()
+                        status           = 'CI_PENDING'
+                        headSha          = $headSha
+                        failedChecks     = @()
+                        needsRebase      = $merge.needsRebase
+                        mergeable        = $merge.mergeable
+                        mergeStateStatus = $merge.mergeStateStatus
                     }
                 }
             }
@@ -564,9 +631,12 @@ switch ($Action) {
             return @{
                 done    = $done
                 payload = [ordered]@{
-                    status       = $ci.status
-                    headSha      = $headSha
-                    failedChecks = @($ci.failedChecks)
+                    status           = $ci.status
+                    headSha          = $headSha
+                    failedChecks     = @($ci.failedChecks)
+                    needsRebase      = $merge.needsRebase
+                    mergeable        = $merge.mergeable
+                    mergeStateStatus = $merge.mergeStateStatus
                 }
             }
         }
